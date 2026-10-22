@@ -31,12 +31,33 @@ Every decision is appended to `~/.local/share/opencode/mcp-logs/browser-guard.lo
 
 ## Install
 
+### One-step installer (recommended)
+
+```bash
+git clone https://github.com/edrayel/opencode-shared-browser ~/dev/opencode-shared-browser
+~/dev/opencode-shared-browser/bin/install.sh
+```
+
+The installer copies the launcher, MCP wrapper, idle watchdog and guard plugin into
+place, wires both `~/.config/opencode/opencode.jsonc` and `~/.config/kilo/kilo.jsonc`,
+and enables the Playwright MCP in each. Optional flags:
+
+- `--start` — start the shared browser immediately after installing.
+- `--bin-dir DIR` — override the destination bin directory (default `~/bin`).
+- `--dry-run` — print what would change without writing anything.
+
+### Manual install
+
 ```bash
 git clone <this-repo> ~/dev/opencode-shared-browser
-cp bin/chrome-cdp-profile bin/playwright-mcp-chromium-safe ~/bin/
+cp bin/chrome-cdp-profile bin/playwright-mcp-chromium-safe bin/chrome-cdp-idle-watchdog ~/bin/
 cp plugins/browser-guard.ts ~/.config/opencode/plugins/
-chmod +x ~/bin/chrome-cdp-profile ~/bin/playwright-mcp-chromium-safe
+cp plugins/browser-guard.ts ~/.config/kilo/plugins/
+chmod +x ~/bin/chrome-cdp-profile ~/bin/playwright-mcp-chromium-safe ~/bin/chrome-cdp-idle-watchdog
 ```
+
+Then wire it up in `~/.config/opencode/opencode.jsonc` and `~/.config/kilo/kilo.jsonc` — see
+[docs/opencode-config.md](docs/opencode-config.md).
 
 Then wire it up in `~/.config/opencode/opencode.jsonc` — see
 [docs/opencode-config.md](docs/opencode-config.md). Copy the tab-discipline
@@ -56,6 +77,17 @@ The MCP server is spawned once when opencode starts. The wrapper therefore
 starts the browser itself when the port is dead, rather than exiting — a browser
 started *after* opencode would otherwise leave the MCP missing for the rest of
 the session.
+
+## Uninstall
+
+```bash
+~/dev/opencode-shared-browser/bin/uninstall.sh
+```
+
+Stops the browser cleanly, removes the installed binaries and guard plugins, and
+leaves your opencode/kilo config entries intact (so you can re-install without
+losing other settings). Pass `PLAYWRIGHT_UNINSTALL_PURGE_CONFIG=1` to also reset
+the Playwright MCP entries and plugin arrays in both configs.
 
 ## Why CDP rather than a shared `--user-data-dir`
 
@@ -116,8 +148,11 @@ after the window closes.
   by URL. A same-site instance could have its tab closed.
 - **The shared profile has real credentials.** Every attached instance can act as
   you. Use a dedicated profile rather than your daily one.
-- **`--no-sandbox` is required** on Ubuntu 23.10+ where AppArmor disables
-  unprivileged user namespaces. Drop it if your system allows sandboxes.
+- **Sandbox support.** On Ubuntu 23.10+ AppArmor restricts unprivileged user
+  namespaces. This repo ships an AppArmor profile (`/etc/apparmor.d/playwright-chromium`)
+  that grants `userns` to the Playwright Chromium binary, so `--no-sandbox` is no
+  longer needed. If you are on a system without that profile, add `--no-sandbox` back
+  to `bin/chrome-cdp-profile` and `bin/playwright-mcp-chromium-safe` (local mode).
 
 ## License
 
@@ -132,6 +167,7 @@ not the license — get in touch.
 
 ```
 bin/chrome-cdp-profile              launcher: persistent Chrome + CDP port
+bin/chrome-cdp-idle-watchdog        stops Chrome after idle (started by wrapper)
 bin/playwright-mcp-chromium-safe    MCP wrapper: attaches over CDP (default)
 plugins/browser-guard.ts            the enforcement plugin
 test/race-harness.ts                one simulated instance, holds ownership

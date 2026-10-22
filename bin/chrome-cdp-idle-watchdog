@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Copyright 2026 Edward Rajah
+# SPDX-License-Identifier: Apache-2.0
+#
+# Idle watchdog for the shared Playwright Chrome.
+#
+# Keeps the persistent Chrome alive only while it is in use, then stops it
+# cleanly via the CDP-aware launcher. The playwright MCP wrapper starts this
+# watcher after bringing Chrome up; the watcher exits once Chrome is stopped.
+set -euo pipefail
+
+PORT="${PLAYWRIGHT_MCP_CDP_PORT:-9222}"
+TTL="${PLAYWRIGHT_IDLE_TTL_MS:-900000}"
+POLL="${PLAYWRIGHT_IDLE_POLL_MS:-30000}"
+LAUNCHER="${PLAYWRIGHT_MCP_LAUNCHER:-$HOME/bin/chrome-cdp-profile}"
+GUARD_LOG="${HOME}/.local/share/opencode/mcp-logs/browser-guard.log"
+LOCK="${HOME}/.cache/tunnelcode/chrome-cdp-idle-watchdog.lock"
+
+mkdir -p "$(dirname "$LOCK")"
+exec 9>"$LOCK"
+flock -w 30 9
+
+browser_up() {
+  curl -sf -m 2 "http://127.0.0.1:${PORT}/json/version" >/dev/null 2>&1
+}
+
+stop_browser() {
+  flock -u 9 2>/dev/null || true
+  "$LAUNCHER" --stop >/dev/null 2>&1 || true
+}
+
+last_activity_epoch() {
+  if [ ! -f "$GUARD_LOG" ]; then
+    date +%s
+    return
+  fi
+  local mtime
+  if mtime="$(stat -c %Y "$GUARD_LOG" 2>/dev/null)"; then :
+  elif mtime="$(stat -f %m "$GUARD_LOG" 2>/dev/null)"; then :
+  else
+    date +%s
+    return
+  fi
+  printf '%s\n' "$mtime"
+}
+
+idle_for() {
+  local now last
+  now="$(date +%s)"
+  last="$(last_activity_epoch)"
+  echo $(( now - last ))
+}
+
+tab_busy() {
+  local resp
+  if ! resp="$(curl -sf -m 2 "http://127.0.0.1:${PORT}/json/list" 2>/dev/null)"; then
+    return 1
+  fi
+  if printf '%s' "$resp" | grep -q 'http'; then
+    return 0
+  fi
+  return 1
+}
+
+client_busy() {
+  if pgrep -f 'opencode' >/dev/null 2>&1; then
+    return 0
+  fi
+  if pgrep -f 'kilo' >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
+}
+
+while true; do
+  if ! browser_up; then
+    exit 0
+  fi
+  if tab_busy; then
+    sleep "$POLL"
+    continue
+  fi
+  if client_busy; then
+    sleep "$POLL"
+    continue
+  fi
+  if [ "$(idle_for)" -lt "$TTL" ]; then
+    sleep "$POLL"
+    continue
+  fi
+  stop_browser
+  exit 0
+done

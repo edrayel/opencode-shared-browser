@@ -1,6 +1,8 @@
-# opencode config
+# opencode / kilo config
 
-Two edits to `~/.config/opencode/opencode.jsonc`.
+The same setup works for both opencode and kilo (kilo is a fork of opencode).
+Apply the two edits below to both `~/.config/opencode/opencode.jsonc` and
+`~/.config/kilo/kilo.jsonc`, or run `bin/install.sh` which does it for you.
 
 ## 1. Register the plugin
 
@@ -48,6 +50,8 @@ as "here is the legitimate workaround" instead of an unexplained failure.
 | `PLAYWRIGHT_MCP_LAUNCHER` | `~/bin/chrome-cdp-profile` | wrapper, when Chrome is down |
 | `BROWSER_GUARD_TTL_MS` | `900000` (15 min) | guard |
 | `PLAYWRIGHT_BROWSERS_PATH` | `~/.cache/ms-playwright` | launcher |
+| `PLAYWRIGHT_IDLE_TTL_MS` | `900000` | idle watchdog (ms before Chrome stops) |
+| `PLAYWRIGHT_IDLE_POLL_MS` | `30000` | idle watchdog poll interval |
 
 Tests use their own browser so they never disturb a running session:
 
@@ -81,8 +85,16 @@ that as a crash and restores the previous session regardless of flags. Use
 `~/bin/chrome-cdp-profile --stop`, which sends CDP `Browser.close`.
 
 **Chromium fails with "No usable sandbox"**
-Ubuntu 23.10+ disables unprivileged user namespaces. `--no-sandbox` is already
-passed; drop it if your distro allows sandboxes.
+Ubuntu 23.10+ restricts unprivileged user namespaces via AppArmor. Install the
+shipped AppArmor profile (`/etc/apparmor.d/playwright-chromium`) and reload it:
+`sudo apparmor_parser -r /etc/apparmor.d/playwright-chromium`. If sandbox is
+still unavailable, add `--no-sandbox` back to `bin/chrome-cdp-profile`.
 
 **Second `chrome-cdp-profile` says "already listening"**
 Correct — it is idempotent. It will not disturb a running browser.
+
+**Chrome stopped on its own**
+The idle watchdog (`bin/chrome-cdp-idle-watchdog`) stops Chrome after
+`PLAYWRIGHT_IDLE_TTL_MS` (default 15 min) of inactivity. The next tool call
+restarts it automatically via the wrapper. Set `PLAYWRIGHT_IDLE_TTL_MS` higher
+(or `0` to disable) if you want it to stay warm longer.

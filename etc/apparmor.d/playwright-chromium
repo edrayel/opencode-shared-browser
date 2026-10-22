@@ -1,0 +1,12 @@
+# AppArmor profile for Playwright-bundled Chromium
+# Grants user namespaces so Chrome's sandbox works without --no-sandbox.
+
+abi <abi/5.0>,
+include <tunables/global>
+
+profile playwright-chromium /home/edrayel/.cache/ms-playwright/chromium-*/chrome-linux*/chrome flags=(unconfined) {
+  userns,
+  @{exec_path} mr,
+
+  include if exists <local/playwright-chromium>
+}

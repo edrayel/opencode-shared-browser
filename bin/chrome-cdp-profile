@@ -28,6 +28,16 @@
 # and kills it. Use `pkill -f '[r]emote-debugging-port=9222'`, or better, stop
 # the browser gracefully (Browser.close over CDP) so the profile stays clean.
 #
+# Headless fallback. This launcher is also invoked by the playwright MCP wrapper,
+# which runs as a child of the systemd `opencode serve` unit. That unit has no
+# DISPLAY (it is a system service, not a session service), so Chrome died
+# instantly with "Missing X server or $DISPLAY" and the playwright MCP stayed
+# red for the whole session. When no usable X display is reachable we start
+# Chrome with --headless=new instead: the profile, the sign-ins and the CDP
+# endpoint all still work, and MCP automation never needed a visible window.
+# A real desktop session keeps the headful behaviour, so nothing changes for
+# interactive use.
+#
 # Start:   ~/bin/chrome-cdp-profile
 # Stop:    ~/bin/chrome-cdp-profile --stop
 # Verify:  curl -s http://127.0.0.1:9222/json/version | head -2
@@ -78,8 +88,26 @@ if [ -z "$CHROME" ]; then
 fi
 
 if curl -sf -m 3 "http://127.0.0.1:$PORT/json/version" >/dev/null 2>&1; then
-  echo "chrome-cdp-profile: already listening on $PORT"
-  exit 0
+    echo "chrome-cdp-profile: already listening on $PORT"
+    exit 0
+fi
+
+# True only when $DISPLAY points at a live X socket (Xwayland counts: on Wayland
+# desktops $DISPLAY is normally :0 and the socket is /tmp/.X11-unix/X0).
+display_usable() {
+    [ -n "${DISPLAY:-}" ] || return 1
+    local num="${DISPLAY#*:}"
+    num="${num%%.*}"
+    [ -n "$num" ] || return 1
+    [ -S "/tmp/.X11-unix/X$num" ]
+}
+
+HEADLESS_ARGS=()
+if display_usable; then
+    echo "chrome-cdp-profile: display $DISPLAY is up; starting headful"
+else
+    HEADLESS_ARGS=(--headless=new)
+    echo "chrome-cdp-profile: no usable DISPLAY (DISPLAY='${DISPLAY:-}'); starting headless"
 fi
 
 # A SingletonLock left behind by a crash is stale; Chromium refuses to start
@@ -93,8 +121,8 @@ fi
 rm -f "$PROFILE"/Default/Sessions/Session_* "$PROFILE"/Default/Sessions/Tabs_* 2>/dev/null || true
 
 setsid nohup "$CHROME" \
-  --no-sandbox \
-  --user-data-dir="$PROFILE" \
+    "${HEADLESS_ARGS[@]+"${HEADLESS_ARGS[@]}"}" \
+    --user-data-dir="$PROFILE" \
   --profile-directory=Default \
   --remote-debugging-port="$PORT" \
   --no-first-run \

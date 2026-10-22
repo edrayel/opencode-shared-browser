@@ -76,7 +76,6 @@ if [ "$MODE" = "local" ]; then
     --headless \
     --browser chromium \
     --executable-path "$CHROME" \
-    --no-sandbox \
     --user-data-dir "$PROFILE" \
     "$@" 2>>"$LOG"
 fi
@@ -93,14 +92,23 @@ CDP="http://127.0.0.1:$CDP_PORT"
 LAUNCHER="${PLAYWRIGHT_MCP_LAUNCHER:-$HOME/bin/chrome-cdp-profile}"
 
 if ! curl -sf -m 3 "$CDP/json/version" >/dev/null 2>&1; then
-  if [ -x "$LAUNCHER" ]; then
-    log "no Chrome on $CDP_PORT — starting it via $LAUNCHER"
-    if "$LAUNCHER" >>"$LOG" 2>&1; then
-      log "started Chrome on $CDP_PORT"
+    if [ -x "$LAUNCHER" ]; then
+      log "no Chrome on $CDP_PORT — starting it via $LAUNCHER"
+      if "$LAUNCHER" >>"$LOG" 2>&1; then
+        log "started Chrome on $CDP_PORT"
+        WATCHER="${PLAYWRIGHT_MCP_WATCHER:-/home/edrayel/bin/chrome-cdp-idle-watchdog}"
+        if [ -x "$WATCHER" ]; then
+          PLAYWRIGHT_IDLE_TTL_MS="${PLAYWRIGHT_IDLE_TTL_MS:-900000}" \
+          PLAYWRIGHT_IDLE_POLL_MS="${PLAYWRIGHT_IDLE_POLL_MS:-30000}" \
+          setsid nohup "$WATCHER" >>"$LOG" 2>&1 </dev/null &
+          disown
+        else
+          log "WARN: idle watcher missing at $WATCHER; browser will run until manually stopped"
+        fi
+      else
+        log "WARN: $LAUNCHER failed; see $LOG"
+      fi
     else
-      log "WARN: $LAUNCHER failed; see $LOG"
-    fi
-  else
     log "WARN: no launcher at $LAUNCHER (set PLAYWRIGHT_MCP_LAUNCHER)"
   fi
 fi
