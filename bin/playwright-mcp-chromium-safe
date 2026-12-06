@@ -96,7 +96,7 @@ if ! curl -sf -m 3 "$CDP/json/version" >/dev/null 2>&1; then
       log "no Chrome on $CDP_PORT — starting it via $LAUNCHER"
       if "$LAUNCHER" >>"$LOG" 2>&1; then
         log "started Chrome on $CDP_PORT"
-        WATCHER="${PLAYWRIGHT_MCP_WATCHER:-/home/edrayel/bin/chrome-cdp-idle-watchdog}"
+        WATCHER="${PLAYWRIGHT_MCP_WATCHER:-${HOME}/bin/chrome-cdp-idle-watchdog}"
         if [ -x "$WATCHER" ]; then
           PLAYWRIGHT_IDLE_TTL_MS="${PLAYWRIGHT_IDLE_TTL_MS:-900000}" \
           PLAYWRIGHT_IDLE_POLL_MS="${PLAYWRIGHT_IDLE_POLL_MS:-30000}" \

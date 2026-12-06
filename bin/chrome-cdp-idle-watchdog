@@ -14,7 +14,7 @@ TTL="${PLAYWRIGHT_IDLE_TTL_MS:-900000}"
 POLL="${PLAYWRIGHT_IDLE_POLL_MS:-30000}"
 LAUNCHER="${PLAYWRIGHT_MCP_LAUNCHER:-$HOME/bin/chrome-cdp-profile}"
 GUARD_LOG="${HOME}/.local/share/opencode/mcp-logs/browser-guard.log"
-LOCK="${HOME}/.cache/tunnelcode/chrome-cdp-idle-watchdog.lock"
+LOCK="${XDG_CACHE_HOME:-${HOME}/.cache}/opencode-shared-browser/chrome-cdp-idle-watchdog.lock"
 
 mkdir -p "$(dirname "$LOCK")"
 exec 9>"$LOCK"
@@ -31,14 +31,16 @@ stop_browser() {
 
 last_activity_epoch() {
   if [ ! -f "$GUARD_LOG" ]; then
-    date +%s
+    # No audit log at all: treat as never-idle so the browser is not
+    # stopped before the first guard decision is recorded.
+    printf '%s\n' 0
     return
   fi
   local mtime
   if mtime="$(stat -c %Y "$GUARD_LOG" 2>/dev/null)"; then :
   elif mtime="$(stat -f %m "$GUARD_LOG" 2>/dev/null)"; then :
   else
-    date +%s
+    printf '%s\n' 0
     return
   fi
   printf '%s\n' "$mtime"
@@ -51,24 +53,21 @@ idle_for() {
   echo $(( now - last ))
 }
 
-tab_busy() {
-  local resp
-  if ! resp="$(curl -sf -m 2 "http://127.0.0.1:${PORT}/json/list" 2>/dev/null)"; then
-    return 1
-  fi
-  if printf '%s' "$resp" | grep -q 'http'; then
-    return 0
-  fi
-  return 1
+# True when the guard log exists (activity history available). Without a log
+# there is no recorded activity, and the safe choice is to keep the browser.
+guard_log_present() {
+  [ -f "$GUARD_LOG" ]
 }
 
 client_busy() {
-  if pgrep -f 'opencode' >/dev/null 2>&1; then
-    return 0
-  fi
-  if pgrep -f 'kilo' >/dev/null 2>&1; then
-    return 0
-  fi
+  # Match whole process names/paths only: "opencode" as a path component
+  # (opencode serve, /usr/bin/opencode) or as the process name (comm), so
+  # unrelated processes whose command line merely mentions "opencode"
+  # (e.g. tail -f ~/dev/opencode-shared-browser/README.md) do not count.
+  pgrep -x opencode >/dev/null 2>&1 && return 0
+  pgrep -x kilo >/dev/null 2>&1 && return 0
+  pgrep -f '(^|/)opencode([[:space:]]|$)' >/dev/null 2>&1 && return 0
+  pgrep -f '(^|/)kilo([[:space:]]|$)' >/dev/null 2>&1 && return 0
   return 1
 }
 
@@ -76,18 +75,19 @@ while true; do
   if ! browser_up; then
     exit 0
   fi
-  if tab_busy; then
-    sleep "$POLL"
-    continue
-  fi
   if client_busy; then
     sleep "$POLL"
     continue
   fi
-  if [ "$(idle_for)" -lt "$TTL" ]; then
+  # Idle = no guard-log activity for TTL ms (missing log means never idle).
+  # TTL=0 disables stopping the browser entirely.
+  if ! guard_log_present; then
     sleep "$POLL"
     continue
   fi
-  stop_browser
-  exit 0
+  if [ "$TTL" -gt 0 ] && [ "$(idle_for)" -ge "$TTL" ]; then
+    stop_browser
+    exit 0
+  fi
+  sleep "$POLL"
 done

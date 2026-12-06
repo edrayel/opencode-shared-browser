@@ -57,9 +57,6 @@ chmod +x ~/bin/chrome-cdp-profile ~/bin/playwright-mcp-chromium-safe ~/bin/chrom
 ```
 
 Then wire it up in `~/.config/opencode/opencode.jsonc` and `~/.config/kilo/kilo.jsonc` — see
-[docs/opencode-config.md](docs/opencode-config.md).
-
-Then wire it up in `~/.config/opencode/opencode.jsonc` — see
 [docs/opencode-config.md](docs/opencode-config.md). Copy the tab-discipline
 section of [docs/AGENTS.fragment.md](docs/AGENTS.fragment.md) into your global
 `AGENTS.md` so the model knows *why* a call was denied.
@@ -135,9 +132,10 @@ severs the CDP connection of every attached opencode instance, which surfaces
 elsewhere as a connection-closed error, and the shared profile may hold live
 credentials these tests have no business touching.
 
-Last run: 8 passed, 0 failed — single-instance close allowed, 3-way race denied
+Last run: 12 passed, 0 failed — single-instance close allowed, 3-way race denied
 in every instance across repeated rounds with zero tab loss, TTL expiry denying
-after the window closes.
+after the window closes, negative/non-integer index denied, and browser_tabs
+list not claiming foreign tabs.
 
 ## Known limitations
 

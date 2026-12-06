@@ -45,13 +45,28 @@ need() {
 
 need bash
 need curl
-need python3
 need install
+need node
+
+# The strict JSONC patcher (bin/_osb-config.mjs) needs jsonc-parser.
+ensureJsoncParser() {
+  if node -e "require('jsonc-parser')" >/dev/null 2>&1; then
+    return 0
+  fi
+  local dir="${XDG_CACHE_HOME:-${HOME}/.cache}/opencode-shared-browser"
+  mkdir -p "$dir"
+  npm install --prefix "$dir" jsonc-parser >/dev/null 2>&1 || {
+    echo "install.sh: cannot install jsonc-parser" >&2
+    exit 1
+  }
+  export NODE_PATH="$dir/node_modules"
+}
 
 for file in \
   "$SOURCE_DIR/bin/chrome-cdp-profile" \
   "$SOURCE_DIR/bin/playwright-mcp-chromium-safe" \
   "$SOURCE_DIR/bin/chrome-cdp-idle-watchdog" \
+  "$SOURCE_DIR/bin/_osb-config.mjs" \
   "$GUARD_SRC"; do
   if [[ ! -f "$file" ]]; then
     echo "install.sh: missing source file: $file" >&2
@@ -77,84 +92,20 @@ install_file() {
 install_file "$SOURCE_DIR/bin/chrome-cdp-profile" "$BIN_DIR/chrome-cdp-profile" 0755
 install_file "$SOURCE_DIR/bin/playwright-mcp-chromium-safe" "$BIN_DIR/playwright-mcp-chromium-safe" 0755
 install_file "$SOURCE_DIR/bin/chrome-cdp-idle-watchdog" "$BIN_DIR/chrome-cdp-idle-watchdog" 0755
+install_file "$SOURCE_DIR/bin/_osb-config.mjs" "$BIN_DIR/_osb-config.mjs" 0755
 install_file "$GUARD_SRC" "$OPENCODE_GUARD" 0644
 install_file "$GUARD_SRC" "$KILO_GUARD" 0644
 
-patch_opencode() {
-  python3 - "$OPENCODE_CONFIG" "$OPENCODE_GUARD" "$BIN_DIR/playwright-mcp-chromium-safe" <<'PY'
-import json, re, sys
-
-path, plugin_path, mcp_cmd = sys.argv[1], sys.argv[2], sys.argv[3]
-with open(path, encoding="utf-8") as f:
-    text = f.read()
-
-if plugin_path not in text and re.search(r'"plugin"\s*:\s*\[\s*\],', text):
-    text = re.sub(
-        r'("plugin"\s*:\s*)\[\s*\],',
-        lambda m: m.group(1) + "[\n    " + json.dumps(plugin_path) + "\n  ],",
-        text,
-        count=1,
-    )
-
-block_re = re.compile(r'(?ms)^([ \t]*)"playwright"[ \t]*:[ \t]*\{.*?\n[ \t]*\},')
-match = block_re.search(text)
-if not match:
-    raise SystemExit("opencode config: playwright MCP block not found")
-new_block = (
-    '    "playwright": {\n'
-    '      "type": "local",\n'
-    '      "timeout": 30000,\n'
-    '      "command": [\n'
-    f'        {json.dumps(mcp_cmd)}\n'
-    '      ],\n'
-    '      "enabled": true\n'
-    '    },'
-)
-text = text[:match.start()] + new_block + text[match.end():]
-with open(path, "w", encoding="utf-8") as f:
-    f.write(text)
-PY
-}
-
-patch_kilo() {
-  python3 - "$KILO_CONFIG" "$KILO_GUARD" "$BIN_DIR/playwright-mcp-chromium-safe" <<'PY'
-import json, re, sys
-
-path, plugin_path, mcp_cmd = sys.argv[1], sys.argv[2], sys.argv[3]
-with open(path, encoding="utf-8") as f:
-    text = f.read()
-
-if plugin_path not in text and re.search(r'"plugin"\s*:\s*\[\s*\],', text):
-    text = re.sub(
-        r'("plugin"\s*:\s*)\[\s*\],',
-        lambda m: m.group(1) + "[\n    " + json.dumps(plugin_path) + "\n  ],",
-        text,
-        count=1,
-    )
-
-block_re = re.compile(r'(?ms)^([ \t]*)"playwright"[ \t]*:[ \t]*\{.*?\n[ \t]*\},')
-match = block_re.search(text)
-if not match:
-    raise SystemExit("kilo config: playwright MCP block not found")
-new_block = (
-    '    "playwright": {\n'
-    '      "type": "local",\n'
-    '      "timeout": 30000,\n'
-    '      "command": [\n'
-    f'        {json.dumps(mcp_cmd)}\n'
-    '      ],\n'
-    '      "enabled": true\n'
-    '    },'
-)
-text = text[:match.start()] + new_block + text[match.end():]
-with open(path, "w", encoding="utf-8") as f:
-    f.write(text)
-PY
+# Patch one config with the strict JSONC patcher (bin/_osb-config.mjs).
+patch_config() { # patch_config <mode> <config-path> <plugin-path> <mcp-cmd>
+  local mode="$1" config="$2" plugin_path="$3" mcp_cmd="$4"
+  node "$SOURCE_DIR/bin/_osb-config.mjs" "$mode" "$config" "$plugin_path" "$mcp_cmd"
 }
 
 if [[ "$DRY_RUN" != "1" ]]; then
-  patch_opencode
-  patch_kilo
+  ensureJsoncParser
+  patch_config install "$OPENCODE_CONFIG" "$GUARD_SRC" "$BIN_DIR/playwright-mcp-chromium-safe"
+  patch_config install "$KILO_CONFIG" "$GUARD_SRC" "$BIN_DIR/playwright-mcp-chromium-safe"
 fi
 
 APPARMOR_SRC="$SOURCE_DIR/etc/apparmor.d/playwright-chromium"

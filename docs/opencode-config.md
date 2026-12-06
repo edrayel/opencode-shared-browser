@@ -48,10 +48,22 @@ as "here is the legitimate workaround" instead of an unexplained failure.
 | `PLAYWRIGHT_MCP_PROFILE` | `~/.config/google-chrome-for-testing` | launcher, wrapper |
 | `PLAYWRIGHT_MCP_MODE` | `cdp` | wrapper (`cdp` or `local`) |
 | `PLAYWRIGHT_MCP_LAUNCHER` | `~/bin/chrome-cdp-profile` | wrapper, when Chrome is down |
+| `PLAYWRIGHT_MCP_WATCHER` | `~/bin/chrome-cdp-idle-watchdog` | wrapper (where it starts the idle watcher) |
+| `PLAYWRIGHT_MCP_BIN` | `~/.local/share/pnpm/playwright-mcp` | wrapper (the MCP server binary) |
 | `BROWSER_GUARD_TTL_MS` | `900000` (15 min) | guard |
 | `PLAYWRIGHT_BROWSERS_PATH` | `~/.cache/ms-playwright` | launcher |
-| `PLAYWRIGHT_IDLE_TTL_MS` | `900000` | idle watchdog (ms before Chrome stops) |
+| `PLAYWRIGHT_IDLE_TTL_MS` | `900000` | idle watchdog (ms before Chrome stops; `0` disables the stop) |
 | `PLAYWRIGHT_IDLE_POLL_MS` | `30000` | idle watchdog poll interval |
+
+Installer / uninstaller variables (see `bin/install.sh`, `bin/uninstall.sh`):
+
+| Variable | Default | Used by |
+|---|---|---|
+| `PLAYWRIGHT_INSTALL_BIN_DIR` | `~/bin` | install.sh |
+| `PLAYWRIGHT_INSTALL_START` | `0` | install.sh (`1` starts the browser) |
+| `PLAYWRIGHT_INSTALL_DRY_RUN` | `0` | install.sh (`1` prints actions only) |
+| `PLAYWRIGHT_UNINSTALL_BIN_DIR` | `~/bin` | uninstall.sh |
+| `PLAYWRIGHT_UNINSTALL_PURGE_CONFIG` | `0` | uninstall.sh (`1` also resets the config entries) |
 
 Tests use their own browser so they never disturb a running session:
 

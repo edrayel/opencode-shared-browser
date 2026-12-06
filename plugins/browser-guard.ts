@@ -36,15 +36,28 @@ const OWNERSHIP_TTL_MS = Number(process.env.BROWSER_GUARD_TTL_MS ?? 15 * 60_000)
  */
 const INERT_URLS = new Set(["about:blank", "chrome://newtab/", "chrome://new-tab-page/"])
 
+const BROWSER_CLOSE = "playwright_browser_close"
+const BROWSER_TABS = "playwright_browser_tabs"
+const BROWSER_NAVIGATE = "playwright_browser_navigate"
+
 /** sessionID -> Map<url, ms epoch the claim was made>. */
 const OWNED = new Map<string, Map<string, number>>()
 
-const BROWSER_CLOSE = "playwright_browser_close"
-const BROWSER_TABS = "playwright_browser_tabs"
-const NAVIGATE_TOOLS = new Set([
-  "playwright_browser_navigate",
-  "playwright_browser_tabs",
-])
+/**
+ * True only for calls that navigate (a `playwright_browser_navigate` call, or a
+ * `playwright_browser_tabs` call with action=navigate). Other tools/actions
+ * (list, close, activate, …) echo unrelated URLs in their output and must not
+ * re-parent them to this session.
+ */
+function isNavigationCall(input: any, output: any): boolean {
+  const tool = input?.tool
+  if (tool === BROWSER_NAVIGATE) return true
+  if (tool === BROWSER_TABS) {
+    const args = ((input?.args ?? output?.args ?? {}) as Record<string, any>)
+    return String(args.action ?? "") === "navigate"
+  }
+  return false
+}
 
 function log(msg: string) {
   const line = `${new Date().toISOString()} ${msg}`
@@ -86,7 +99,13 @@ function liveOwned(sessionID: string): Set<string> {
   return new Set(owned(sessionID).keys())
 }
 
-/** Live page targets from CDP, in the same order the MCP enumerates tabs. */
+/**
+ * Live page targets from CDP.
+ *
+ * The order of this list is NOT the order the MCP enumerates tabs (verified:
+ * with tabs [pricing, about] the MCP reported index 0 = pricing while CDP
+ * listed about first). Callers must therefore compare by membership only.
+ */
 async function liveTabs(): Promise<string[] | null> {
   try {
     const res = await fetch(`${CDP}/json/list`, { signal: AbortSignal.timeout(2000) })
@@ -118,8 +137,8 @@ export const BrowserGuard: Plugin = async () => {
 
       const action = String(args.action ?? "list")
 
-      // ── Rule 2: record tabs we open, so we can prove ownership later ─────────
-      if (action === "new") {
+      // ── Rule 2: record tabs we open or re-parent, so we can prove ownership later ─────────
+      if (action === "new" || action === "navigate") {
         const url = String(args.url ?? "")
         if (url) {
           claim(sessionID, url)
@@ -129,6 +148,18 @@ export const BrowserGuard: Plugin = async () => {
       }
 
       if (action !== "close") return
+
+      // Validate the index before spending time on the CDP round-trip: an
+      // explicit non-negative integer is required for any close attempt.
+      const index = args.index
+      if (!Number.isInteger(index) || index < 0) {
+        log(`DENY close with invalid index session=${sessionID}`)
+        throw new Error(
+          "BLOCKED by browser-guard: browser_tabs close requires an explicit, " +
+            "non-negative integer index. Run browser_tabs list first and close " +
+            "only a tab you opened.",
+        )
+      }
 
       const tabs = await liveTabs()
       if (!tabs) {
@@ -172,11 +203,10 @@ export const BrowserGuard: Plugin = async () => {
         )
       }
 
-      const index = typeof args.index === "number" ? args.index : undefined
-      if (index === undefined) {
-        log(`DENY close with no index (tabs=${tabs.length}) session=${sessionID}`)
+      if (index >= tabs.length) {
+        log(`DENY close with out-of-range index (index=${index} of ${tabs.length}) session=${sessionID}`)
         throw new Error(
-          "BLOCKED by browser-guard: browser_tabs close requires an explicit index. " +
+          `BLOCKED by browser-guard: index ${index} is out of range (${tabs.length} open tab(s)). ` +
             "Run browser_tabs list first and close only a tab you opened.",
         )
       }
@@ -196,9 +226,10 @@ export const BrowserGuard: Plugin = async () => {
     },
 
     "tool.execute.after": async (input, output) => {
-      // Navigating inside our own tab re-parents that URL to this session, so the
-      // ownership map keeps up with the tab as it moves across sites.
-      if (!NAVIGATE_TOOLS.has(input.tool)) return
+      // Only a navigation may re-parent its URL to this session. Other
+      // browser_tabs actions (list, close, activate, …) echo unrelated URLs
+      // in their output; claiming those would mark foreign tabs as owned.
+      if (!isNavigationCall(input, output)) return
       const text = String(output?.output ?? "")
       const url = /https?:\/\/[^\s"'<>)\]]+/.exec(text)?.[0]
       if (url) claim(input.sessionID, url)

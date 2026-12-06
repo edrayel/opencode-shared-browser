@@ -120,6 +120,8 @@ fi
 # tabs on this start. Chrome is not running here (checked above), so this is safe.
 rm -f "$PROFILE"/Default/Sessions/Session_* "$PROFILE"/Default/Sessions/Tabs_* 2>/dev/null || true
 
+mkdir -p "$HOME/tmp"
+
 setsid nohup "$CHROME" \
     "${HEADLESS_ARGS[@]+"${HEADLESS_ARGS[@]}"}" \
     --user-data-dir="$PROFILE" \

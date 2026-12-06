@@ -15,6 +15,11 @@
 # right call was made *and* no tab was destroyed.
 set -uo pipefail
 
+command -v bun >/dev/null 2>&1 || {
+  echo "test/run.sh: bun is required" >&2
+  exit 1
+}
+
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(dirname "$HERE")"
 LAUNCHER="$ROOT/bin/chrome-cdp-profile"
@@ -136,8 +141,30 @@ echo "$ttl_out" | sed 's/^/  /'
 check "fresh claim allowed"  "$(echo "$ttl_out" | grep -q 'ALLOWED' && echo 1 || echo 0)"
 check "expired claim denied" "$([ "$(echo "$ttl_out" | grep -c 'DENIED')" = "1" ] && echo 1 || echo 0)"
 
+echo
+echo "== guard edge cases =="
+reset_browser
+edge_out=$(PLAYWRIGHT_MCP_CDP_PORT="$PORT" bun "$HERE/edge-harness.ts" ses_EDGE "$TARGET/edge1.html" "$TARGET/edge2.html" 2>/dev/null)
+echo "$edge_out" | sed 's/^/  /'
+check "edge: claim via action=new recorded"  "$(echo "$edge_out" | grep -q '^PASS claim via action=new recorded$' && echo 1 || echo 0)"
+check "edge: negative index denied"         "$(echo "$edge_out" | grep -q '^PASS negative index denied$' && echo 1 || echo 0)"
+check "edge: non-integer index denied"     "$(echo "$edge_out" | grep -q '^PASS non-integer index denied$' && echo 1 || echo 0)"
+check "edge: list does not claim foreign" "$(echo "$edge_out" | grep -q '^PASS list does not claim foreign tab (close still denied)$' && echo 1 || echo 0)"
+
 rm -rf "$SYNC" "$LOGDIR"
 reset_browser
+
+echo
+echo "stopping the test browser"
+PLAYWRIGHT_MCP_CDP_PORT="$PORT" PLAYWRIGHT_MCP_PROFILE="$TEST_PROFILE" \
+  "$LAUNCHER" --stop >/dev/null 2>&1
+sleep 1
+if curl -sf -m 1 "http://127.0.0.1:$PORT/json/version" >/dev/null 2>&1; then
+  echo "FAIL: test browser still listening on $PORT" >&2
+  fail=$((fail + 1))
+else
+  echo "test browser stopped (port $PORT free)"
+fi
 
 echo
 echo "passed: $pass   failed: $fail"
