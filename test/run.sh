@@ -112,16 +112,20 @@ for round in 1 2; do
   baseline=$(tab_count)
 
   PLAYWRIGHT_MCP_CDP_PORT="$PORT" bun "$HERE/race-harness.ts" ses_A "$TARGET/pricing.html" >"$LOGDIR/A.log" 2>&1 &
+  pid_a=$!
   PLAYWRIGHT_MCP_CDP_PORT="$PORT" bun "$HERE/race-harness.ts" ses_B "$TARGET/contact.html" >"$LOGDIR/B.log" 2>&1 &
+  pid_b=$!
   PLAYWRIGHT_MCP_CDP_PORT="$PORT" bun "$HERE/race-harness.ts" ses_C "$TARGET/about.html"   >"$LOGDIR/C.log" 2>&1 &
-  wait
+  pid_c=$!
 
-  for _ in $(seq 1 60); do
+  # Barrier: release only once every instance has opened+claimed its tab.
+  # (Simply `wait`-ing here first would deadlock: harnesses block on GO.)
+  for _ in $(seq 1 80); do
     [ -f "$SYNC/ses_A.opened" ] && [ -f "$SYNC/ses_B.opened" ] && [ -f "$SYNC/ses_C.opened" ] && break
     sleep 0.25
   done
   touch "$SYNC/GO"
-  wait
+  wait "$pid_a" "$pid_b" "$pid_c"
   sleep 1
 
   denied=$(grep -l "RESULT=DENIED" "$LOGDIR"/A.log "$LOGDIR"/B.log "$LOGDIR"/C.log 2>/dev/null | wc -l | tr -d ' ')
@@ -150,6 +154,47 @@ check "edge: claim via action=new recorded"  "$(echo "$edge_out" | grep -q '^PAS
 check "edge: negative index denied"         "$(echo "$edge_out" | grep -q '^PASS negative index denied$' && echo 1 || echo 0)"
 check "edge: non-integer index denied"     "$(echo "$edge_out" | grep -q '^PASS non-integer index denied$' && echo 1 || echo 0)"
 check "edge: list does not claim foreign" "$(echo "$edge_out" | grep -q '^PASS list does not claim foreign tab (close still denied)$' && echo 1 || echo 0)"
+
+echo
+echo "== v2 adapter (default setup hooks) =="
+reset_browser
+v2_out=$(PLAYWRIGHT_MCP_CDP_PORT="$PORT" bun "$HERE/v2-harness.ts" ses_V2 "$TARGET/v2a.html" "$TARGET/v2b.html" 2>/dev/null)
+echo "$v2_out" | sed 's/^/  /'
+check "v2: browser_close denied (prefixed)"  "$(echo "$v2_out" | grep -q '^PASS v2 browser_close denied (prefixed)$' && echo 1 || echo 0)"
+check "v2: browser_close denied (bare)"      "$(echo "$v2_out" | grep -q '^PASS v2 browser_close denied (bare)$' && echo 1 || echo 0)"
+check "v2: duplicate-URL close denied"      "$(echo "$v2_out" | grep -q '^PASS v2 duplicate-URL close denied with single claim$' && echo 1 || echo 0)"
+check "v2: navigate after-claims URL"       "$(echo "$v2_out" | grep -q '^PASS v2 navigate after-hook claims resolved URL$' && echo 1 || echo 0)"
+check "v2: list does not claim foreign"     "$(echo "$v2_out" | grep -q '^PASS v2 list does not claim foreign tab (close still denied)$' && echo 1 || echo 0)"
+
+echo
+echo "== persistence, select-claim, code/shell bypass denials =="
+reset_browser
+# Isolated XDG_STATE_HOME so persisted claims never leak into the real state dir.
+GAP_STATE="$(mktemp -d)"
+gap_claim=$(XDG_STATE_HOME="$GAP_STATE" PLAYWRIGHT_MCP_CDP_PORT="$PORT" \
+  bun "$HERE/gap-harness.ts" claim ses_GAP "$TARGET/gap1.html" 2>/dev/null)
+echo "  claim: $gap_claim"
+gap_verify=$(XDG_STATE_HOME="$GAP_STATE" PLAYWRIGHT_MCP_CDP_PORT="$PORT" \
+  bun "$HERE/gap-harness.ts" verify ses_GAP "$TARGET/gap1.html" 2>/dev/null)
+echo "$gap_verify" | sed 's/^/  /'
+check "gap: persisted claim rehydrates (close allowed)" \
+  "$(echo "$gap_verify" | grep -q '^PASS persisted claim rehydrates in fresh process (close allowed)$' && echo 1 || echo 0)"
+
+reset_browser
+gap_unit=$(XDG_STATE_HOME="$GAP_STATE" PLAYWRIGHT_MCP_CDP_PORT="$PORT" \
+  bun "$HERE/gap-harness.ts" unit ses_GAP2 "$TARGET/gap1.html" "$TARGET/gap2.html" 2>/dev/null)
+echo "$gap_unit" | sed 's/^/  /'
+check "gap: select alone insufficient (still foreign)" "$(echo "$gap_unit" | grep -q '^PASS select-claim alone does not allow close (other tab foreign)$' && echo 1 || echo 0)"
+check "gap: select + new claims allow close"          "$(echo "$gap_unit" | grep -q '^PASS select + new claims allow close$' && echo 1 || echo 0)"
+check "gap: run_code browser.close denied"            "$(echo "$gap_unit" | grep -q '^PASS run_code browser.close() denied$' && echo 1 || echo 0)"
+check "gap: run_code page.close denied"               "$(echo "$gap_unit" | grep -q '^PASS run_code page.close() denied$' && echo 1 || echo 0)"
+check "gap: evaluate Browser.close denied"            "$(echo "$gap_unit" | grep -q '^PASS evaluate Browser.close denied$' && echo 1 || echo 0)"
+check "gap: benign run_code allowed"                  "$(echo "$gap_unit" | grep -q '^PASS benign run_code allowed$' && echo 1 || echo 0)"
+check "gap: shell --stop denied"                      "$(echo "$gap_unit" | grep -q '^PASS shell chrome-cdp-profile --stop denied$' && echo 1 || echo 0)"
+check "gap: shell pkill port denied"                  "$(echo "$gap_unit" | grep -q '^PASS shell pkill remote-debugging-port denied$' && echo 1 || echo 0)"
+check "gap: shell pkill chromium denied"              "$(echo "$gap_unit" | grep -q '^PASS shell pkill chromium denied$' && echo 1 || echo 0)"
+check "gap: benign shell allowed"                     "$(echo "$gap_unit" | grep -q '^PASS benign shell allowed$' && echo 1 || echo 0)"
+rm -rf "$GAP_STATE"
 
 rm -rf "$SYNC" "$LOGDIR"
 reset_browser
