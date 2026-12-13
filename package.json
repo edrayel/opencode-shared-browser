@@ -1,0 +1,14 @@
+{
+  "name": "opencode-shared-browser",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Let several opencode instances share one signed-in Playwright browser over CDP, with a guard plugin enforcing tab discipline.",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20",
+    "bun": ">=1.1"
+  },
+  "dependencies": {
+    "jsonc-parser": "^3.3.1"
+  }
+}
