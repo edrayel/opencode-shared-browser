@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest an improvement to the shared-browser setup or guard
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: The workflow pain or failure this would solve.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: What you would like to happen, including which component (guard plugin, launcher, wrapper, installer, watchdog) owns it.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you tried or designs you rejected, and why.

@@ -1,5 +1,9 @@
 # opencode-shared-browser
 
+[![CI](https://github.com/edrayel/opencode-shared-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/edrayel/opencode-shared-browser/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/edrayel/opencode-shared-browser)](https://github.com/edrayel/opencode-shared-browser/releases)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 Let several opencode instances drive **one** Playwright browser that is already
 signed in — without them trampling each other.
 
@@ -32,6 +36,20 @@ turns the fragile parts of that into hard denials.
 | Claims persist across restarts; `select` rebinds | A crashed/resumed instance rehydrates its claims from disk and reclaims its tab via `browser_tabs list` + `select`, instead of silently working the adopted first tab |
 
 Every decision is appended to `~/.local/share/opencode/mcp-logs/browser-guard.log`.
+
+## Compatibility
+
+Tested configurations. Other versions generally work, but the guard's tool-name
+matching and plugin entry shapes track upstream APIs — pin a release if you
+need reproducibility.
+
+| Component | Versions | Notes |
+|---|---|---|
+| opencode v2 | 2.5.1 (`@opencode/plugin` 2.5.1) | `plugins/browser-guard/` directory plugin; native MCP timeout/`disabled` shapes |
+| opencode v1 | 1.19.x (`@opencode-ai/plugin` 1.19.3) | `server()` adapter; v1 `plugin` file entry + `enabled` MCP shape |
+| kilo | 7.8.40 | v1-style loader (fork has not adopted v2 config migration) |
+| Playwright MCP | 0.0.86 / 0.0.87 (default tools) | `browser_close` / `browser_tabs` / `browser_navigate` present; `browser_tabs` actions are list/new/close/select |
+| Node / Bun | Node ≥ 20, Bun ≥ 1.1 | Installer patcher (Node), test suite (Bun) |
 
 ## Install
 

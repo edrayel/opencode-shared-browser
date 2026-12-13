@@ -1,0 +1,44 @@
+name: Bug report
+description: Something is broken or a guard decision is wrong
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please do **not** paste credentials, cookies, or
+        profile contents — this project guards a signed-in Chrome profile.
+  - type: dropdown
+    id: host
+    attributes:
+      label: Host
+      options:
+        - opencode v2
+        - opencode v1
+        - kilo
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Host version, Playwright MCP version (`playwright-mcp --version`), Chromium revision if known.
+      placeholder: "opencode 2.5.1 / playwright-mcp 0.0.86"
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you expected, what happened instead. Include the exact tool call and the guard's denial (if any) verbatim.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction steps
+      description: Minimal steps, ideally a harness (test/*.ts) or shell sequence.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Lines from ~/.local/share/opencode/mcp-logs/browser-guard.log and playwright.log (redact URLs with tokens if present).
