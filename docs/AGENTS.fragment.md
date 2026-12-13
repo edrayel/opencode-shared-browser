@@ -16,7 +16,9 @@ Consequences you must design around:
 
 ### Rules
 
-These are **enforced** by `~/.config/opencode/plugins/browser-guard.ts`, which
+These are **enforced** by the browser-guard plugin
+(`~/.config/opencode/plugins/browser-guard/index.ts` on opencode v2,
+`~/.config/kilo/plugins/browser-guard.ts` on kilo), which
 denies the call and throws. The notes below explain *why* so you can pick a
 legitimate workaround instead of retrying blindly.
 
@@ -44,6 +46,17 @@ legitimate workaround instead of retrying blindly.
 8. **Expect interference on shared origins.** If state looks wrong on a site
    another instance may also be using, suspect concurrent writes before
    assuming a bug.
+9. **After a crash/restart, rebind explicitly.** A fresh MCP client adopts the
+   first tab as current — not necessarily yours. Run `browser_tabs list`,
+   `browser_tabs select` the tab you were working on (the guard claims it and
+   your persisted claims rehydrate), and snapshot to confirm before doing any
+   work. Never just continue navigating: you may be in someone else's tab.
+10. **Do not route around the guard.** `browser_close` is also refused by
+    Playwright itself (`--shared-browser-context`), and the guard denies
+    `browser.close()` / `page.close()` in `browser_run_code_unsafe` /
+    `browser_evaluate` plus shell commands that stop (`chrome-cdp-profile
+    --stop`, `pkill` on the CDP port/Chromium) the shared Chrome. Stop the
+    browser only from your own terminal, when no instance is using it.
 
 ### Auditing
 

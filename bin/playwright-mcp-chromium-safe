@@ -18,41 +18,12 @@ set -euo pipefail
 
 MCP_BIN="${PLAYWRIGHT_MCP_BIN:-$HOME/.local/share/pnpm/playwright-mcp}"
 CACHE="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
-LOG_DIR="$HOME/.local/share/opencode/mcp-logs"
+LOG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/opencode/mcp-logs"
 LOG="$LOG_DIR/playwright.log"
 
 mkdir -p "$LOG_DIR"
 
 log() { printf '%s playwright-mcp: %s\n' "$(date -Is)" "$*" >>"$LOG"; }
-
-# Newest chromium-<rev>/chrome-linux*/chrome — the "full" build, not the
-# headless shell, so page screenshots and PDF output keep working.
-resolve_chromium() {
-  find "$CACHE" -maxdepth 3 -type f -path '*/chrome-linux*/chrome' -perm -u+x \
-    2>/dev/null | sort -V | tail -n 1
-}
-
-CHROME="$(resolve_chromium || true)"
-
-if [ -z "$CHROME" ]; then
-  log "no Chromium found under $CACHE — attempting install"
-  for proj in "$HOME"/dev/*/; do
-    if [ -x "$proj/node_modules/.bin/playwright" ]; then
-      log "installing via $proj"
-      (cd "$proj" && ./node_modules/.bin/playwright install chromium) >>"$LOG" 2>&1 || true
-      break
-    fi
-  done
-  CHROME="$(resolve_chromium || true)"
-fi
-
-if [ -z "$CHROME" ]; then
-  log "FATAL: no Chromium in $CACHE and no project-local Playwright to install from"
-  echo "playwright-mcp: no Chromium available; run 'npx playwright install chromium'" >&2
-  exit 1
-fi
-
-log "resolved $CHROME"
 
 # Two modes:
 #
@@ -60,7 +31,8 @@ log "resolved $CHROME"
 #     opencode instances can share one browser, and the persistent profile is
 #     opened exactly once by the launcher (see ~/bin/chrome-cdp-profile).
 #     The MCP never launches the browser, so --executable-path/--isolated/
-#     --user-data-dir/--no-sandbox do not apply in this mode.
+#     --user-data-dir/--no-sandbox do not apply in this mode, and no Chromium
+#     binary needs resolving here at all.
 #
 #   LOCAL (PLAYWRIGHT_MCP_MODE=local) — launch a browser ourselves against the
 #     persistent profile so it inherits the signed-in Google account. Only one
@@ -71,6 +43,34 @@ PROFILE="${PLAYWRIGHT_MCP_PROFILE:-$HOME/.config/google-chrome-for-testing}"
 MODE="${PLAYWRIGHT_MCP_MODE:-cdp}"
 
 if [ "$MODE" = "local" ]; then
+  # Newest chromium-<rev>/chrome-linux*/chrome — the "full" build, not the
+  # headless shell, so page screenshots and PDF output keep working.
+  resolve_chromium() {
+    find "$CACHE" -maxdepth 3 -type f -path '*/chrome-linux*/chrome' -perm -u+x \
+      2>/dev/null | sort -V | tail -n 1
+  }
+
+  CHROME="$(resolve_chromium || true)"
+
+  if [ -z "$CHROME" ]; then
+    log "no Chromium found under $CACHE — attempting install"
+    for proj in "$HOME"/dev/*/; do
+      if [ -x "$proj/node_modules/.bin/playwright" ]; then
+        log "installing via $proj"
+        (cd "$proj" && ./node_modules/.bin/playwright install chromium) >>"$LOG" 2>&1 || true
+        break
+      fi
+    done
+    CHROME="$(resolve_chromium || true)"
+  fi
+
+  if [ -z "$CHROME" ]; then
+    log "FATAL: no Chromium in $CACHE and no project-local Playwright to install from"
+    echo "playwright-mcp: no Chromium available; run 'npx playwright install chromium'" >&2
+    exit 1
+  fi
+
+  log "resolved $CHROME"
   log "mode=local profile=$PROFILE"
   exec "$MCP_BIN" \
     --headless \
@@ -120,6 +120,14 @@ if ! curl -sf -m 3 "$CDP/json/version" >/dev/null 2>&1; then
 fi
 
 log "mode=cdp endpoint=$CDP"
+# --shared-browser-context is defence-in-depth for browser_close: with it set,
+# Playwright itself refuses browser_close ("The browser context is shared
+# between clients and cannot be closed") even in a --pure session where the
+# browser-guard plugin never loaded. In stdio CDP mode the flag's shared
+# reuse cache is a no-op (one client per process); its only effect here is
+# that refusal. The guard remains the primary enforcement (it also governs
+# tab closes, which this flag does not affect).
 exec "$MCP_BIN" \
   --cdp-endpoint "$CDP" \
+  --shared-browser-context \
   "$@" 2>>"$LOG"

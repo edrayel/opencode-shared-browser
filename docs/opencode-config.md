@@ -1,44 +1,100 @@
 # opencode / kilo config
 
-The same setup works for both opencode and kilo (kilo is a fork of opencode).
-Apply the two edits below to both `~/.config/opencode/opencode.jsonc` and
-`~/.config/kilo/kilo.jsonc`, or run `bin/install.sh` which does it for you.
+The setup differs by host generation:
+
+- **opencode v2** (current): plugins live under `~/.config/opencode/plugins/`
+  as directories; config uses the native `plugins` array and MCP
+  `disabled`/`timeout` object shapes.
+- **kilo**: a fork that has not adopted the v2 config migration. It keeps the
+  v1 `plugin` array with a standalone file, and MCP `enabled` + flat numeric
+  `timeout`.
+
+`bin/install.sh` writes the correct shape for each host. The manual snippets
+below show both.
 
 ## 1. Register the plugin
 
-Add the guard to the `plugin` array so it loads on startup:
+### opencode v2
+
+The guard installs as a **directory plugin** (configured file paths are
+skipped by the v2 loader; auto-discovery also loads standalone
+`plugins/*.ts` files, so the installer removes any legacy standalone copy to
+avoid loading the guard twice):
+
+```
+~/.config/opencode/plugins/browser-guard/index.ts
+```
+
+Registering it explicitly is optional (auto-discovery finds it), but the
+installer adds the directory entry to the `plugins` array:
+
+```jsonc
+"plugins": [
+  "/home/edrayel/.config/opencode/plugins/browser-guard"
+]
+```
+
+### kilo (v1)
+
+Add the standalone file to the `plugin` array in
+`~/.config/kilo/kilo.jsonc`:
 
 ```jsonc
 "plugin": [
-  "opencode-supermemory@2.0.15",
-  "/home/edrayel/.config/opencode/plugins/browser-guard.ts"
+  "/home/edrayel/.config/kilo/plugins/browser-guard.ts"
 ]
 ```
 
 ## 2. Point the Playwright MCP at the shared browser
 
-Replace the `playwright` entry's command with the wrapper and enable it:
+### opencode v2
+
+Replace the `playwright` entry's command with the wrapper. V2 uses a native
+timeout object and `disabled` (not `enabled`); omit `disabled` to enable.
+Pin the CDP port/profile via `environment` so every instance agrees:
+
+```jsonc
+"playwright": {
+  "type": "local",
+  "timeout": { "startup": 30000, "catalog": 30000, "execution": 30000 },
+  "command": ["/home/edrayel/bin/playwright-mcp-chromium-safe"],
+  "environment": {
+    "PLAYWRIGHT_MCP_CDP_PORT": "9222",
+    "PLAYWRIGHT_MCP_PROFILE": "/home/edrayel/.config/google-chrome-for-testing"
+  }
+}
+```
+
+### kilo (v1)
 
 ```jsonc
 "playwright": {
   "type": "local",
   "timeout": 30000,
   "command": ["/home/edrayel/bin/playwright-mcp-chromium-safe"],
-  "enabled": true,
-  "_comment": "Attaches over CDP to the Chrome started by ~/bin/chrome-cdp-profile, so instances share one signed-in profile. Set PLAYWRIGHT_MCP_MODE=local to launch a browser directly instead."
+  "enabled": true
 }
 ```
 
-The wrapper passes `--cdp-endpoint` and deliberately does **not** pass
-`--executable-path`, `--isolated`, `--user-data-dir` or `--no-sandbox` — those
-apply to the launching process, and in CDP mode the MCP never launches one.
-`--isolated` is in any case mutually exclusive with `--user-data-dir`.
+In both cases the wrapper passes `--cdp-endpoint` and deliberately does
+**not** pass `--executable-path`, `--isolated`, `--user-data-dir` or
+`--no-sandbox` — those apply to the launching process, and in CDP mode the
+MCP never launches one. `--isolated` is in any case mutually exclusive with
+`--user-data-dir`.
+
+The wrapper also passes `--shared-browser-context`. In stdio CDP mode that
+flag's context-reuse cache is a no-op; its real effect is that Playwright
+itself refuses `browser_close` ("The browser context is shared between
+clients and cannot be closed") — a backstop that holds even in `--pure`
+sessions where the guard plugin never loaded. Tab closes are unaffected by
+the flag and remain governed solely by the guard plugin.
 
 ## 3. Paste the tab-discipline rules
 
-Copy [AGENTS.fragment.md](AGENTS.fragment.md) into your global `AGENTS.md`. The
-guard denies the calls either way, but the rules explain *why*, so a denial reads
-as "here is the legitimate workaround" instead of an unexplained failure.
+Copy [AGENTS.fragment.md](AGENTS.fragment.md) into your global `AGENTS.md`.
+The guard denies the calls either way, but the rules explain *why*, so a
+denial reads as "here is the legitimate workaround" instead of an unexplained
+failure.
 
 ## Environment variables
 
@@ -86,10 +142,20 @@ real error, or set `PLAYWRIGHT_MCP_LAUNCHER` if it lives somewhere other than
 opencode drops an MCP that failed during startup, so the tools stay missing until
 opencode restarts. The error is in
 `~/.local/share/opencode/mcp-logs/playwright.log` — search for `FATAL`.
+On opencode v2, also check the entry does not carry a legacy `"enabled"` key
+in isolation (the v2 normaliser omits enabled-only entries) and that
+`"disabled"` is not `true`.
 
 **Guard denies every close**
 Expected while another instance is active — check `browser_tabs list`. See
 "Known limitations" in the README for the cases where this is unavoidable.
+
+**Guard plugin not in the active plugin list (v2)**
+Configured **file** paths are skipped by the v2 loader ("configured plugin
+path must be a directory"). Use the directory form
+(`plugins/browser-guard/` with `index.ts`), or rely on auto-discovery of a
+standalone `plugins/browser-guard.ts` — but not both, or the guard loads
+twice. `bin/install.sh` handles this migration for you.
 
 **Old tabs reappear after a restart**
 `pkill` sends SIGTERM, which leaves `exit_type` unset in the profile; Chrome reads
@@ -99,7 +165,8 @@ that as a crash and restores the previous session regardless of flags. Use
 **Chromium fails with "No usable sandbox"**
 Ubuntu 23.10+ restricts unprivileged user namespaces via AppArmor. Install the
 shipped AppArmor profile (`/etc/apparmor.d/playwright-chromium`) and reload it:
-`sudo apparmor_parser -r /etc/apparmor.d/playwright-chromium`. If sandbox is
+`sudo apparmor_parser -r /etc/apparmor.d/playwright-chromium`. The installer
+substitutes your `$HOME` into the profile automatically. If sandbox is
 still unavailable, add `--no-sandbox` back to `bin/chrome-cdp-profile`.
 
 **Second `chrome-cdp-profile` says "already listening"**

@@ -7,7 +7,13 @@ BIN_DIR="${PLAYWRIGHT_INSTALL_BIN_DIR:-$HOME/bin}"
 CONFIG_ROOT="${XDG_CONFIG_HOME:-${HOME}/.config}"
 OPENCODE_CONFIG="${CONFIG_ROOT}/opencode/opencode.jsonc"
 KILO_CONFIG="${CONFIG_ROOT}/kilo/kilo.jsonc"
-OPENCODE_GUARD="${CONFIG_ROOT}/opencode/plugins/browser-guard.ts"
+# OpenCode v2: configured local plugin entries must be DIRECTORIES (file paths
+# are skipped with a warning), while standalone files under plugins/ are
+# auto-discovered. Install the guard as a directory plugin
+# (plugins/browser-guard/index.ts) and remove any legacy standalone copy so
+# exactly one loads. Kilo (v1-style loader) keeps the standalone file.
+OPENCODE_GUARD_DIR="${CONFIG_ROOT}/opencode/plugins/browser-guard"
+OPENCODE_GUARD_LEGACY="${CONFIG_ROOT}/opencode/plugins/browser-guard.ts"
 KILO_GUARD="${CONFIG_ROOT}/kilo/plugins/browser-guard.ts"
 GUARD_SRC="$SOURCE_DIR/plugins/browser-guard.ts"
 START="${PLAYWRIGHT_INSTALL_START:-0}"
@@ -76,8 +82,11 @@ done
 
 if [[ "$DRY_RUN" != "1" ]]; then
   mkdir -p "$BIN_DIR" \
-    "$(dirname "$OPENCODE_GUARD")" \
+    "$OPENCODE_GUARD_DIR" \
     "$(dirname "$KILO_GUARD")"
+  # Remove the legacy standalone copy: v2 auto-discovers plugins/*.ts, so
+  # leaving both would load the guard twice from different sources.
+  rm -f "$OPENCODE_GUARD_LEGACY"
 fi
 
 install_file() {
@@ -93,19 +102,21 @@ install_file "$SOURCE_DIR/bin/chrome-cdp-profile" "$BIN_DIR/chrome-cdp-profile" 
 install_file "$SOURCE_DIR/bin/playwright-mcp-chromium-safe" "$BIN_DIR/playwright-mcp-chromium-safe" 0755
 install_file "$SOURCE_DIR/bin/chrome-cdp-idle-watchdog" "$BIN_DIR/chrome-cdp-idle-watchdog" 0755
 install_file "$SOURCE_DIR/bin/_osb-config.mjs" "$BIN_DIR/_osb-config.mjs" 0755
-install_file "$GUARD_SRC" "$OPENCODE_GUARD" 0644
+install_file "$GUARD_SRC" "$OPENCODE_GUARD_DIR/index.ts" 0644
 install_file "$GUARD_SRC" "$KILO_GUARD" 0644
 
 # Patch one config with the strict JSONC patcher (bin/_osb-config.mjs).
-patch_config() { # patch_config <mode> <config-path> <plugin-path> <mcp-cmd>
-  local mode="$1" config="$2" plugin_path="$3" mcp_cmd="$4"
-  node "$SOURCE_DIR/bin/_osb-config.mjs" "$mode" "$config" "$plugin_path" "$mcp_cmd"
+patch_config() { # patch_config <flavor> <config-path> <plugin-entry> <mcp-cmd>
+  local flavor="$1" config="$2" plugin_entry="$3" mcp_cmd="$4"
+  node "$SOURCE_DIR/bin/_osb-config.mjs" install "$flavor" "$config" "$plugin_entry" "$mcp_cmd"
 }
 
 if [[ "$DRY_RUN" != "1" ]]; then
   ensureJsoncParser
-  patch_config install "$OPENCODE_CONFIG" "$GUARD_SRC" "$BIN_DIR/playwright-mcp-chromium-safe"
-  patch_config install "$KILO_CONFIG" "$GUARD_SRC" "$BIN_DIR/playwright-mcp-chromium-safe"
+  # opencode (v2): directory entry in "plugins", native MCP timeout object.
+  patch_config opencode "$OPENCODE_CONFIG" "$OPENCODE_GUARD_DIR" "$BIN_DIR/playwright-mcp-chromium-safe"
+  # kilo (v1 fork): standalone file entry in "plugin", flat timeout + enabled.
+  patch_config kilo "$KILO_CONFIG" "$KILO_GUARD" "$BIN_DIR/playwright-mcp-chromium-safe"
 fi
 
 APPARMOR_SRC="$SOURCE_DIR/etc/apparmor.d/playwright-chromium"
@@ -114,7 +125,14 @@ if [[ -f "$APPARMOR_SRC" ]] && command -v sudo >/dev/null 2>&1 && sudo -n true 2
   if [[ "$DRY_RUN" == "1" ]]; then
     echo "dry-run: install $APPARMOR_SRC -> $APPARMOR_DST (apparmor)"
   else
-    sudo install -m 0644 "$APPARMOR_SRC" "$APPARMOR_DST"
+    # The shipped profile names one user's home; substitute the installing
+    # user's home (and PLAYWRIGHT_BROWSERS_PATH when set) before installing.
+    tmp="$(mktemp)"
+    sed -e "s|/home/edrayel|${HOME}|g" \
+        -e "s|@{HOME}/.cache/ms-playwright|${PLAYWRIGHT_BROWSERS_PATH:-${HOME}/.cache/ms-playwright}|g" \
+      "$APPARMOR_SRC" > "$tmp"
+    sudo install -m 0644 "$tmp" "$APPARMOR_DST"
+    rm -f "$tmp"
     sudo apparmor_parser -r "$APPARMOR_DST" 2>/dev/null || true
     echo "apparmor: profile installed and loaded"
   fi

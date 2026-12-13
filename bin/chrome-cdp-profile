@@ -32,11 +32,13 @@
 # which runs as a child of the systemd `opencode serve` unit. That unit has no
 # DISPLAY (it is a system service, not a session service), so Chrome died
 # instantly with "Missing X server or $DISPLAY" and the playwright MCP stayed
-# red for the whole session. When no usable X display is reachable we start
-# Chrome with --headless=new instead: the profile, the sign-ins and the CDP
-# endpoint all still work, and MCP automation never needed a visible window.
-# A real desktop session keeps the headful behaviour, so nothing changes for
-# interactive use.
+# red for the whole session. When no usable X display is reachable we look for
+# a Wayland socket (the desktop compositor still exists under the user runtime
+# dir even from a service context) and start headful on it; only when neither
+# X nor Wayland is reachable do we fall back to --headless=new: the profile,
+# the sign-ins and the CDP endpoint all still work, and MCP automation never
+# needed a visible window. A real desktop session keeps the headful
+# behaviour, so nothing changes for interactive use.
 #
 # Start:   ~/bin/chrome-cdp-profile
 # Stop:    ~/bin/chrome-cdp-profile --stop
@@ -102,12 +104,30 @@ display_usable() {
     [ -S "/tmp/.X11-unix/X$num" ]
 }
 
+# Wayland fallback: the systemd `opencode serve` unit has no DISPLAY, but the
+# desktop Wayland socket still exists under the user runtime dir. Detect it
+# (via $WAYLAND_DISPLAY or the default wayland-0 socket) so auto-restarts from
+# the service context also come up headed, attached to the real desktop.
+wayland_socket() {
+    local sock="${WAYLAND_DISPLAY:-wayland-0}"
+    case "$sock" in
+        */*) printf '%s\n' "$sock" ;;
+        *) printf '%s\n' "/run/user/$(id -u)/$sock" ;;
+    esac
+}
+
 HEADLESS_ARGS=()
+PLATFORM_ARGS=()
 if display_usable; then
     echo "chrome-cdp-profile: display $DISPLAY is up; starting headful"
+elif [ -S "$(wayland_socket)" ]; then
+    export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
+    export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+    PLATFORM_ARGS=(--ozone-platform=wayland)
+    echo "chrome-cdp-profile: wayland socket $(wayland_socket) is up; starting headful"
 else
     HEADLESS_ARGS=(--headless=new)
-    echo "chrome-cdp-profile: no usable DISPLAY (DISPLAY='${DISPLAY:-}'); starting headless"
+    echo "chrome-cdp-profile: no usable DISPLAY or Wayland socket (DISPLAY='${DISPLAY:-}'); starting headless"
 fi
 
 # A SingletonLock left behind by a crash is stale; Chromium refuses to start
@@ -124,6 +144,7 @@ mkdir -p "$HOME/tmp"
 
 setsid nohup "$CHROME" \
     "${HEADLESS_ARGS[@]+"${HEADLESS_ARGS[@]}"}" \
+    "${PLATFORM_ARGS[@]+"${PLATFORM_ARGS[@]}"}" \
     --user-data-dir="$PROFILE" \
   --profile-directory=Default \
   --remote-debugging-port="$PORT" \

@@ -10,7 +10,8 @@ BIN_DIR="${PLAYWRIGHT_UNINSTALL_BIN_DIR:-${PLAYWRIGHT_INSTALL_BIN_DIR:-$HOME/bin
 CONFIG_ROOT="${XDG_CONFIG_HOME:-${HOME}/.config}"
 OPENCODE_CONFIG="${CONFIG_ROOT}/opencode/opencode.jsonc"
 KILO_CONFIG="${CONFIG_ROOT}/kilo/kilo.jsonc"
-OPENCODE_GUARD="${CONFIG_ROOT}/opencode/plugins/browser-guard.ts"
+OPENCODE_GUARD_DIR="${CONFIG_ROOT}/opencode/plugins/browser-guard"
+OPENCODE_GUARD_LEGACY="${CONFIG_ROOT}/opencode/plugins/browser-guard.ts"
 KILO_GUARD="${CONFIG_ROOT}/kilo/plugins/browser-guard.ts"
 PURGE="${PLAYWRIGHT_UNINSTALL_PURGE_CONFIG:-0}"
 
@@ -21,13 +22,10 @@ stop_browser() {
 }
 
 purge_config() {
-  local helper source_dir plugin_src
+  local helper
   helper="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_osb-config.mjs"
-  source_dir="$(dirname "$(dirname "$helper")")"
-  plugin_src="$source_dir/plugins/browser-guard.ts"
-  for config in "$OPENCODE_CONFIG" "$KILO_CONFIG"; do
-    node "$helper" purge "$config" "$plugin_src"
-  done
+  node "$helper" purge opencode "$OPENCODE_CONFIG" "$OPENCODE_GUARD_DIR"
+  node "$helper" purge kilo "$KILO_CONFIG" "$KILO_GUARD"
 }
 ensureJsoncParser() {
   if node -e "require('jsonc-parser')" >/dev/null 2>&1; then
@@ -52,8 +50,9 @@ rm -f \
   "$BIN_DIR/playwright-mcp-chromium-safe" \
   "$BIN_DIR/chrome-cdp-idle-watchdog" \
   "$BIN_DIR/_osb-config.mjs" \
-  "$OPENCODE_GUARD" \
+  "$OPENCODE_GUARD_LEGACY" \
   "$KILO_GUARD"
+rm -rf "$OPENCODE_GUARD_DIR"
 
 if [[ "$PURGE" == "1" ]]; then
   ensureJsoncParser

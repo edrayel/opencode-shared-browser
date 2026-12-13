@@ -15,8 +15,9 @@ Let several opencode instances drive **one** signed-in Playwright browser over C
 bin/install.sh
 
 # Or manual:
-cp bin/chrome-cdp-profile bin/playwright-mcp-chromium-safe bin/chrome-cdp-idle-watchdog ~/bin/
-cp plugins/browser-guard.ts ~/.config/opencode/plugins/
+cp bin/chrome-cdp-profile bin/playwright-mcp-chromium-safe bin/chrome-cdp-idle-watchdog bin/_osb-config.mjs ~/bin/
+mkdir -p ~/.config/opencode/plugins/browser-guard
+cp plugins/browser-guard.ts ~/.config/opencode/plugins/browser-guard/index.ts
 cp plugins/browser-guard.ts ~/.config/kilo/plugins/
 chmod +x ~/bin/chrome-cdp-profile ~/bin/playwright-mcp-chromium-safe ~/bin/chrome-cdp-idle-watchdog
 

@@ -20,3 +20,6 @@ Thumbs.db
 .vscode/
 graphify-out/
 
+
+# Command Code local state
+.commandcode/

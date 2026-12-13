@@ -10,10 +10,19 @@
 set -euo pipefail
 
 PORT="${PLAYWRIGHT_MCP_CDP_PORT:-9222}"
-TTL="${PLAYWRIGHT_IDLE_TTL_MS:-900000}"
-POLL="${PLAYWRIGHT_IDLE_POLL_MS:-30000}"
+# Idle TTL and poll interval are given in milliseconds (PLAYWRIGHT_IDLE_TTL_MS /
+# PLAYWRIGHT_IDLE_POLL_MS) for consistency with BROWSER_GUARD_TTL_MS, but the
+# comparisons below work in seconds (date +%s / stat %Y). Convert once here —
+# comparing seconds against raw millisecond values made the browser stop
+# after ~10 days of idleness instead of 15 minutes, and sleeps stretched to
+# hours. TTL=0 still disables stopping entirely.
+TTL_MS="${PLAYWRIGHT_IDLE_TTL_MS:-900000}"
+POLL_MS="${PLAYWRIGHT_IDLE_POLL_MS:-30000}"
+TTL=$(( TTL_MS / 1000 ))
+POLL=$(( POLL_MS / 1000 ))
+[ "$POLL" -lt 1 ] && POLL=1
 LAUNCHER="${PLAYWRIGHT_MCP_LAUNCHER:-$HOME/bin/chrome-cdp-profile}"
-GUARD_LOG="${HOME}/.local/share/opencode/mcp-logs/browser-guard.log"
+GUARD_LOG="${XDG_DATA_HOME:-${HOME}/.local/share}/opencode/mcp-logs/browser-guard.log"
 LOCK="${XDG_CACHE_HOME:-${HOME}/.cache}/opencode-shared-browser/chrome-cdp-idle-watchdog.lock"
 
 mkdir -p "$(dirname "$LOCK")"

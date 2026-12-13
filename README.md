@@ -26,6 +26,10 @@ turns the fragile parts of that into hard denials.
 | Close denied while a foreign tab exists | The MCP's tab index does **not** map onto a CDP target, so ownership of a specific tab is unverifiable |
 | Tab claims expire (default 15 min) | Tabs from a finished instance must not block later ones forever |
 | Blank/inert tabs ignored | The browser always keeps a seed `about:blank`; treating it as foreign would deny every close permanently |
+| `browser_close` refused by Playwright itself | The wrapper passes `--shared-browser-context`, so the MCP refuses closes even in `--pure` sessions where this plugin never loaded |
+| `browser_run_code_unsafe` / `browser_evaluate` close code denied | `browser.close()` / `page.close()` in arbitrary code must not become a `browser_close` bypass |
+| Shell kills of the shared Chrome denied | `chrome-cdp-profile --stop`, `pkill` on the CDP port/Chromium from inside an instance kills every other instance's browser |
+| Claims persist across restarts; `select` rebinds | A crashed/resumed instance rehydrates its claims from disk and reclaims its tab via `browser_tabs list` + `select`, instead of silently working the adopted first tab |
 
 Every decision is appended to `~/.local/share/opencode/mcp-logs/browser-guard.log`.
 
@@ -50,8 +54,11 @@ and enables the Playwright MCP in each. Optional flags:
 
 ```bash
 git clone <this-repo> ~/dev/opencode-shared-browser
-cp bin/chrome-cdp-profile bin/playwright-mcp-chromium-safe bin/chrome-cdp-idle-watchdog ~/bin/
-cp plugins/browser-guard.ts ~/.config/opencode/plugins/
+cp bin/chrome-cdp-profile bin/playwright-mcp-chromium-safe bin/chrome-cdp-idle-watchdog bin/_osb-config.mjs ~/bin/
+# opencode v2: directory plugin (configured file paths are skipped by the loader)
+mkdir -p ~/.config/opencode/plugins/browser-guard
+cp plugins/browser-guard.ts ~/.config/opencode/plugins/browser-guard/index.ts
+# kilo (v1 fork): standalone file
 cp plugins/browser-guard.ts ~/.config/kilo/plugins/
 chmod +x ~/bin/chrome-cdp-profile ~/bin/playwright-mcp-chromium-safe ~/bin/chrome-cdp-idle-watchdog
 ```
@@ -132,18 +139,39 @@ severs the CDP connection of every attached opencode instance, which surfaces
 elsewhere as a connection-closed error, and the shared profile may hold live
 credentials these tests have no business touching.
 
-Last run: 12 passed, 0 failed — single-instance close allowed, 3-way race denied
+Last run: 28 passed, 0 failed — single-instance close allowed, 3-way race denied
 in every instance across repeated rounds with zero tab loss, TTL expiry denying
-after the window closes, negative/non-integer index denied, and browser_tabs
-list not claiming foreign tabs.
+after the window closes, negative/non-integer index denied, browser_tabs list
+not claiming foreign tabs, the v2 adapter (`setup()` hooks): browser_close
+denied under both prefixed and bare tool names, duplicate-URL close denied with
+a single claim, browser_navigate after-hook claims recorded, claims persisting
+across processes (restart/resume), `select` rebinding, and run_code/shell bypass
+attempts denied while benign code/shell work passes.
 
 ## Known limitations
 
 - **A blank tab mid-navigation is closable.** `about:blank` is treated as inert,
   so if another instance is navigating, its tab can briefly look closable. The
   window is narrow but real.
-- **Two tabs on the same URL are indistinguishable**, since ownership is tracked
-  by URL. A same-site instance could have its tab closed.
+- **Two tabs on the same URL are counted, not distinguished.** Ownership is a
+  per-URL multiset: a close is allowed only when this session holds a live
+  claim for *every* tab on each URL, so one session's claim can no longer
+  cover another instance's tab on the same URL. The residual risk is only
+  that *claims* are indistinguishable — if two sessions each open the same
+  URL, either session's close is still denied while the other's tab lives,
+  which is the safe direction.
+- **Resume rebinds by `select`, not automatically.** After a crash/restart the
+  new MCP client adopts the first tab as current. Run `browser_tabs list`,
+  `browser_tabs select` your tab (the guard then claims it and your persisted
+  claims rehydrate), and snapshot to confirm — before doing any work. If
+  Chrome itself died, its tabs are gone (session restore is deliberately
+  cleared); only the seed blank tab returns.
+- **The guard is a tool-call filter, not a sandbox.** It denies the obvious
+  close spellings in `browser_run_code_unsafe`/`browser_evaluate` and shell
+  kills of Chrome, but determined in-page JS or an indirect shell command can
+  still find another route. `--pure` sessions skip this plugin entirely
+  (Playwright's own `--shared-browser-context` refusal still covers
+  `browser_close` there). The user closing the window always works, by design.
 - **The shared profile has real credentials.** Every attached instance can act as
   you. Use a dedicated profile rather than your daily one.
 - **Sandbox support.** On Ubuntu 23.10+ AppArmor restricts unprivileged user
@@ -167,10 +195,14 @@ not the license — get in touch.
 bin/chrome-cdp-profile              launcher: persistent Chrome + CDP port
 bin/chrome-cdp-idle-watchdog        stops Chrome after idle (started by wrapper)
 bin/playwright-mcp-chromium-safe    MCP wrapper: attaches over CDP (default)
-plugins/browser-guard.ts            the enforcement plugin
+bin/_osb-config.mjs                 strict JSONC config patcher (install/uninstall)
+bin/install.sh / bin/uninstall.sh   installer / uninstaller
+plugins/browser-guard.ts            the enforcement plugin (v1 server() + v2 setup())
 test/race-harness.ts                one simulated instance, holds ownership
 test/ttl-harness.ts                 TTL expiry behaviour
+test/edge-harness.ts                index validation + list-claim behaviour
+test/v2-harness.ts                  v2 setup() adapter event shapes
 test/run.sh                         suite
-docs/opencode-config.md             config snippet
+docs/opencode-config.md             config snippets (v2 opencode + v1 kilo)
 docs/AGENTS.fragment.md             tab-discipline rules to paste into AGENTS.md
 ```
